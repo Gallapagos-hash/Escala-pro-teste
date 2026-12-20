@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escala Pro · teste de conexão</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --tx:#1d1d1f; --mu:#5b5b61; --bd:#6e6e76; --ok:#0a7a5c; --er:#b3172f; --ac:#1d1d1f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b0b0e; --card:#17171b; --tx:#f2f2f4; --mu:#a8a8b0; --bd:#80808c; --ok:#5fe3b8; --er:#ff9a92; --ac:#f2f2f4; } }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--tx); }
+  main { max-width:680px; margin:0 auto; padding:24px 16px 48px; }
+  section { background:var(--card); border:1.5px solid var(--bd); border-radius:16px; padding:16px; margin:16px 0; }
+  h1 { font-size:1.5rem; margin:0 0 4px; } h2 { font-size:1.05rem; margin:0 0 8px; }
+  p, small { color:var(--mu); }
+  input { width:100%; box-sizing:border-box; padding:10px; margin:4px 0 8px; border:1.5px solid var(--bd); border-radius:10px; background:var(--card); color:var(--tx); font:inherit; }
+  button { padding:10px 14px; margin:4px 6px 4px 0; border:1.5px solid var(--bd); border-radius:10px; background:var(--card); color:var(--tx); font:inherit; font-weight:600; cursor:pointer; }
+  button.p { background:var(--ac); color:var(--bg); border-color:var(--ac); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  ul { list-style:none; padding:0; margin:8px 0; } li { padding:6px 0; border-bottom:1px solid var(--bd); }
+  .ok { color:var(--ok); font-weight:700; } .er { color:var(--er); font-weight:700; }
+  #estado { font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Escala Pro · teste de conexão</h1>
+  <p>Esta página só confirma que o login e o banco de dados do projeto <b>escala-pro-teste</b> estão funcionando. Ela não tem nenhum dado real. Use uma senha de teste (por exemplo, <i>teste1234</i>), nunca a sua senha de verdade.</p>
+
+  <section>
+    <h2>1. Conta de teste</h2>
+    <label>E-mail <input id="email" type="email" autocomplete="username" placeholder="voce@exemplo.com"></label>
+    <label>Senha (mínimo 6 caracteres) <input id="senha" type="password" autocomplete="current-password"></label>
+    <button id="criar" class="p">Criar conta</button>
+    <button id="entrar">Entrar</button>
+    <button id="sair" disabled>Sair</button>
+    <div id="estado">Ninguém conectado.</div>
+  </section>
+
+  <section>
+    <h2>2. Banco de dados</h2>
+    <label>Texto de teste <input id="texto" type="text" value="Olá, Escala Pro!"></label>
+    <button id="gravar" disabled>Gravar no banco</button>
+    <button id="ler" disabled>Ler do banco</button>
+    <button id="bloqueio" disabled>Testar bloqueio (deve ser negado)</button>
+  </section>
+
+  <section>
+    <h2>Resultado</h2>
+    <ul id="log"></ul>
+    <button id="copiar">Copiar relatório</button>
+    <small id="msgcopia"></small>
+  </section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+import { getFirestore, doc, setDoc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCHSY4LS_UhH01-aoQhzqmb_jCOaiMkRC0",
+  authDomain: "escala-pro-teste.firebaseapp.com",
+  projectId: "escala-pro-teste",
+  storageBucket: "escala-pro-teste.firebasestorage.app",
+  messagingSenderId: "205878043862",
+  appId: "1:205878043862:web:5c4a1d40fc5c3283d75577"
+};
+
+const $ = (id) => document.getElementById(id);
+const relatorio = [];
+function registrar(ok, texto) {
+  relatorio.push((ok ? "[OK] " : "[ERRO] ") + texto);
+  const li = document.createElement("li");
+  li.innerHTML = "<span class='" + (ok ? "ok'>✓ " : "er'>✗ ") + "</span>";
+  li.appendChild(document.createTextNode(texto));
+  $("log").prepend(li);
+}
+function amigavel(e) {
+  const c = (e && e.code) || "";
+  const m = {
+    "auth/operation-not-allowed": "O login por e-mail e senha não está ativado. No console: Authentication → Método de login → E-mail/senha → Ativar.",
+    "auth/email-already-in-use": "Esse e-mail já tem conta. Use o botão Entrar.",
+    "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
+    "auth/invalid-email": "O e-mail não parece válido.",
+    "auth/invalid-credential": "E-mail ou senha incorretos.",
+    "auth/network-request-failed": "Sem conexão com a internet ou bloqueio de rede.",
+    "auth/too-many-requests": "Muitas tentativas. Espere alguns minutos.",
+    "permission-denied": "O banco recusou o acesso (regras de segurança).",
+    "not-found": "O banco de dados ainda não foi criado. No console: Firestore Database → Criar banco de dados.",
+    "failed-precondition": "O banco de dados ainda não foi criado ou está indisponível.",
+    "unavailable": "Não foi possível falar com o banco agora."
+  };
+  return (m[c] || "Erro inesperado.") + " (código: " + (c || (e && e.message) || "desconhecido") + ")";
+}
+async function passo(nome, fn) {
+  try { const r = await fn(); registrar(true, nome); return r; }
+  catch (e) { registrar(false, nome + " — " + amigavel(e)); return undefined; }
+}
+
+let app, auth, db;
+try {
+  app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app);
+  registrar(true, "Configuração do projeto " + firebaseConfig.projectId + " carregada");
+} catch (e) { registrar(false, "Configuração do projeto — " + amigavel(e)); }
+
+registrar(true, "Endereço: " + location.host + " · navegador: " + navigator.userAgent.slice(0, 80));
+
+onAuthStateChanged(auth, (u) => {
+  $("estado").textContent = u ? "Conectado como " + u.email : "Ninguém conectado.";
+  ["gravar", "ler", "bloqueio", "sair"].forEach((id) => { $(id).disabled = !u; });
+  ["criar", "entrar"].forEach((id) => { $(id).disabled = !!u; });
+});
+
+$("criar").onclick = () => passo("Criar conta de teste", () => createUserWithEmailAndPassword(auth, $("email").value.trim(), $("senha").value));
+$("entrar").onclick = () => passo("Entrar com a conta de teste", () => signInWithEmailAndPassword(auth, $("email").value.trim(), $("senha").value));
+$("sair").onclick = () => passo("Sair", () => signOut(auth));
+$("gravar").onclick = () => passo("Gravar no banco (testes/seu-id)", () => setDoc(doc(db, "testes", auth.currentUser.uid), { texto: $("texto").value.slice(0, 200), quando: serverTimestamp() }));
+$("ler").onclick = async () => {
+  const s = await passo("Ler do banco (testes/seu-id)", () => getDoc(doc(db, "testes", auth.currentUser.uid)));
+  if (s) registrar(true, s.exists() ? "Texto lido: " + String(s.data().texto).slice(0, 80) : "Documento ainda não existe: grave primeiro");
+};
+$("bloqueio").onclick = async () => {
+  try { await getDoc(doc(db, "testes", "outra-pessoa")); registrar(false, "Bloqueio: o banco deixou ler o documento de outra pessoa (as regras estão frouxas demais)"); }
+  catch (e) { if (e && e.code === "permission-denied") registrar(true, "Bloqueio funcionando: acesso ao documento de outra pessoa foi negado"); else registrar(false, "Bloqueio — " + amigavel(e)); }
+};
+$("copiar").onclick = async () => {
+  const txt = "Relatório do teste de conexão (" + new Date().toLocaleString("pt-BR") + ")\n" + relatorio.slice().join("\n");
+  try { await navigator.clipboard.writeText(txt); $("msgcopia").textContent = " Copiado. Cole na conversa."; }
+  catch (e) { $("msgcopia").textContent = " Não consegui copiar sozinho: selecione o texto acima e copie."; }
+};
+</script>
+</body>
+</html>
